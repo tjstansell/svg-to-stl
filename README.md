@@ -149,7 +149,7 @@ If a result still isn't clean, it automatically retries with slightly different 
 open edges: 0, non-manifold edges: 0, watertight: True, consistently oriented: True
 ```
 
-`python svg_to_stl.py --help` lists every option with its default.
+`-h` gives a one-line summary of every option, grouped by topic. `--help` describes each one in full, with examples.
 
 ## License
 

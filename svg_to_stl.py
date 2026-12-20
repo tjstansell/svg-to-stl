@@ -1,165 +1,14 @@
 #!/usr/bin/env python3
 """
-Turn an SVG into a 3D-printable STL. A contour-map SVG (one <path> per
-elevation, cumulative "this high or higher" shapes, as from
-contours.axismaps.com) becomes stacked terrain layers or contour grooves; any
-other SVG (filled shapes and/or stroked lines, e.g. a traced drawing) is
-engraved into a face with --engrave.
+svg_to_stl.py: turn an SVG into a 3D-printable STL.
 
-Install once:   pip install shapely trimesh manifold3d numpy scipy matplotlib networkx svgelements
-Example:        python3 svg_to_stl.py contours-whistler.svg -t 0.05 -w 200
-                -> whistler-terrain.stl   (17 layers x 0.05 mm = 0.85 mm thick)
+A contour-map SVG (one <path id="elev-N"> per elevation, as from contours.axismaps.com) becomes stacked
+terrain layers, layers fused onto a flat face of another model (--fit-stl, --attach), or contour grooves
+engraved into that face (--engrave). Any other SVG drawing is engraved as grooves (stroked lines) and
+pockets (filled shapes).
 
-Options
-  -t / --layer-thickness  mm per elevation layer          (default 0.20)
-  -w / --width            model width in mm; depth keeps aspect   (default 200)
-  -s / --simplify         drop points within this many SVG pixels of a
-                          straight line; bigger = smaller file    (default 0.3)
-  -o / --output           output file                      (default terrain.stl)
-  --fit-stl FILE          cut the terrain to fit a flat face of another model:
-                          it is trimmed to that face's outline, any holes,
-                          notches or cut-outs in the face are preserved, and the
-                          sheet is written in FILE's own coordinates, sitting on
-                          the face, so both load aligned in the slicer. Works on
-                          flat faces at ANY angle. Map "up" is the model's +Z
-                          projected onto the face (+Y for faces pointing up/down);
-                          seen from outside the face, map east is to the right.
-  --pick                  open an in-browser face picker with FILE loaded: orbit,
-                          hover a face to highlight it, click to select it. The
-                          SVG is drawn on the face exactly as it will be cut,
-                          and redrawn as you change the fit, border, shift and
-                          rotation. Press "Use selected face" and the script
-                          carries on with those settings (it prints them, so
-                          you can re-run without --pick). Works offline; needs
-                          a web browser.
-  --face-at X Y Z         pick the face that contains (or is nearest to) this
-                          point, in FILE's coordinates. The face picker page
-                          prints this for you.
-  --face AUTO|+X|-X|+Y|-Y|+Z|-Z   alternative: the best face pointing along an axis
-                          (default AUTO = the largest flat face)
-  --pieces connected|plane  a face split into separate pieces: use only the picked
-                          piece (connected, default) or every coplanar piece on
-                          that plane (plane).
-  --list-faces            print the model's 15 largest flat faces (area, normal,
-                          a point on each for --face-at, holes) and exit. Needs
-                          only the model: svg_to_stl.py MODEL.stl --list-faces
-                          (or an SVG with --fit-stl MODEL.stl).
-  --rotate DEG            turn the map on the face, counter-clockwise as seen from
-                          outside the face              (default 0)
-  --shift DX DY           nudge the map on the face, mm (right, up)  (default 0 0)
-  --embed MM              sink the sheet this far into the face so the parts fuse
-                          (default 0)
-  --chamfer W|auto       edge profile of the sheet.
-                          With --fit-stl and no --chamfer given, edges are matched
-                          to the model AUTOMATICALLY: each edge of the face looks
-                          at the wall next to it and continues that wall's angle up
-                          through the sheet. A 45 degree chamfer on a hole makes the
-                          sheet's hole edge widen upward at 45 degrees; an outer
-                          chamfer makes the outer edge narrow upward; a recessed face
-                          with sloped walls makes the sheet grow outward so it meets
-                          each wall flush; a vertical wall stays vertical.
-                          --chamfer W (mm) overrides it with one fixed ramp width W
-                          on every edge (layer 1 is the full outline; W of ~7 mm or
-                          more keeps each step >= a nozzle width). --chamfer 0 turns
-                          all edge shaping off.
-  --attach                the output is the MODEL WITH THE TERRAIN FUSED ONTO THE FACE
-                          (one watertight solid) instead of the sheet alone, so no
-                          assembling in the slicer. Chain it to cover several faces:
-                            python3 svg_to_stl.py map.svg --fit-stl part.stl --face=+Y --attach -o step1.stl
-                            python3 svg_to_stl.py map.svg --fit-stl step1.stl --face=-Y --attach -o step2.stl
-                          The model must be a closed, watertight solid.
-  --no-cut-part           by default (automatic edges) the sheet is first built a
-                          little too wide where it meets a sloped wall, then the
-                          model itself is subtracted from it, so the sheet's edge
-                          follows the wall's exact surface: no gap, no overlap.
-                          This turns that off (also off when --embed is used).
-  --min-feature MM        remove anything narrower than MM: specks, slivers and
-                          thin contour steps too small for the nozzle to print,
-                          and fill gaps/holes narrower than MM. Try your nozzle
-                          width, e.g. 0.4.                          (default 0 = off)
-  --no-hole-chamfer       keep the holes' walls vertical (by default the same
-                          --chamfer ramp is applied around holes too)
-  --layers N              use only N of the elevation layers, evenly spaced from
-                          the lowest to the highest (17 layers, N=5 -> 1, 5, 9,
-                          13, 17). Each layer keeps the -t thickness, so the
-                          total is N x -t.                        (default 0 = all)
-  --engrave               instead of adding layers, cut the SVG into the face,
-                          the way a V-bit would. Lines get a V-groove (a sharp V,
-                          or with a width, a flat bottom that wide with the
-                          same sloped sides). Filled shapes get a pocket: its
-                          floor is the shape itself at the full depth, and the
-                          walls lean outward at half the groove angle, so the
-                          opening is depth x tan(angle/2) bigger all round (0.5
-                          mm at the defaults). Everything is merged into one
-                          cutting body, which is subtracted from the model
-                          (--fit-stl). Without --fit-stl, or with --cutter-only,
-                          the output is that body alone. Where a cut reaches an
-                          edge or hole whose wall falls away (a chamfer), it
-                          runs on straight past it (3 x the depth) so it cuts
-                          through the wall; along the walls of a recessed face
-                          it stops at the edge.
-  --engrave-as auto|lines|fill
-                          auto: a contour map's elevations become line grooves;
-                          in any other SVG, filled shapes become pockets and
-                          stroke-only paths become line grooves. lines: every
-                          path as a line (stroked paths along their centre,
-                          filled shapes along their outline). fill: everything
-                          as a pocket (a stroke counts as its painted band).
-                          White fills cover what is under them, as on screen.
-                                                                (default auto)
-  --line-width MM         width of the flat bottom of line grooves. By default
-                          each path uses its SVG stroke-width (scaled with the
-                          drawing), or 0 (a sharp V) if it has none; this
-                          overrides it for every line            (default: SVG)
-  --groove-depth MM       depth of the grooves                   (default 0.5)
-  --groove-angle DEG      included angle of the V; width = 2 x depth x
-                          tan(angle/2), so 90 gives 1.0 mm at 0.5 deep
-                                                                  (default 90)
-  --major-every N         make every Nth layer in use a wider groove,
-                          counting from --major-start (the log lists their
-                          original numbers)  (default 0 = off)
-  --major-start L         original SVG layer number the major grooves start on;
-                          uses the first layer in use at or after it
-                          (default 1 = the first layer in use)
-  --major-width W         how wide the major grooves are at the surface: mm
-                          (1.5) or a percentage of a normal groove's surface
-                          width (200%). They keep the same depth and sloped
-                          sides, so the extra width becomes a flat bottom: at
-                          0.5 mm deep and 90 degrees a normal V is 1 mm wide at
-                          the surface, and 1.5 gives a 0.5 mm flat bottom.
-                                                              (default 200%)
-  --path-tolerance MM     after smoothing, the most a path may stray from its
-                          curve; larger = fewer segments = faster (default 0.05)
-  --path-smoothing MM     smooth each line over about MM before cutting. Contour
-                          maps follow the pixel grid, so this fits a smooth
-                          curve through them rather than rounding corners after
-                          they were simplified. Other SVGs keep their own curves
-                          (default 0.6 for contour maps, 0 for other SVGs)
-  --cutter-only           output just the groove-cutting body (a single closed
-                          solid, positioned on the face when --fit-stl is given,
-                          or in map coordinates without it) instead of
-                          subtracting it from the model
-  --fit cover|contain|inside
-                          how the SVG is sized on the face. cover fills the face
-                          (cropping the map); contain fits the whole canvas in
-                          the face's bounding box; inside scales the drawing
-                          (its actual shapes, not the blank canvas) as large as
-                          it will go while every cut stays --margin away from
-                          the face's outer edge, centred in the room that is
-                          left. --shift DX DY instead pins its centre that far
-                          from the middle of the face (the size still keeps the
-                          margin). Holes in the face are not avoided.
-                          (default cover for contour maps, inside otherwise)
-  --margin MM             with --fit inside, the clear border between the
-                          outer edge of the cuts and the face's outer edge
-                                                                (default 3)
-  --zoom F                after fitting, scale the SVG by F about the same centre
-                          (2 = twice as big, 0.5 = half). With --shift and
-                          --rotate this chooses which part of a map lands on the
-                          face. With --fit inside, a zoom over 1 lets cuts come
-                          closer to the edge than --margin.       (default 1)
-  --skip-first N          skip the lowest N paths (e.g. 1 to drop the
-                          full-rectangle -600 base layer)          (default 0)
+Run with -h for a summary of the options, or --help for all of them in full, with examples.
+Requirements: pip install -r requirements.txt  (or: make setup)
 """
 import argparse, math, re, time
 _T0 = time.time()
@@ -175,72 +24,255 @@ from shapely.geometry.polygon import orient
 from shapely import affinity
 from shapely.ops import unary_union
 
-import shutil, textwrap
-_W = max(60, shutil.get_terminal_size((100, 24)).columns - 2)   # the whole terminal width
-def _reflow(text, width=_W):
-    """The notes in the file's header are hard-wrapped at 80 columns; re-wrap them to the terminal's width."""
-    out, cur = [], None
-    def flush():
-        nonlocal cur
-        if cur is not None: out.append(textwrap.fill(' '.join(cur), width=width, initial_indent='  ', subsequent_indent=' ' * 26, break_long_words=False, break_on_hyphens=False))
-        cur = None
-    for ln in text.splitlines():
-        st = ln.strip()
-        if not st: flush(); out.append(''); continue
-        if st.startswith('python3'): flush(); out.append(ln.rstrip()); continue            # example commands stay as typed
-        if ln.startswith('  ') and not ln.startswith('   ') and st: flush(); cur = [st]    # a new option entry
-        elif cur is not None: cur.append(st)
-        else: out.append(textwrap.fill(st, width=width))
-    flush(); return '\n'.join(out)
-class _Fmt(argparse.ArgumentDefaultsHelpFormatter, argparse.RawDescriptionHelpFormatter):
-    def __init__(self, prog, **kw): super().__init__(prog, width=_W, max_help_position=30, **kw)
-    def _get_help_string(self, action):                    # show "(default: X)" only where there is a real default
-        h = action.help or ''
-        if '%(default)' in h or action.default is None or action.default is argparse.SUPPRESS or isinstance(action, argparse._StoreTrueAction): return h
-        return h + ' (default: %(default)s)'
-_doc = __doc__ or ''
-_i = _doc.index('Options')
-ap = argparse.ArgumentParser(description=_reflow(_doc[:_i].rstrip()).replace('\n  ', '\n', 1) if False else _doc[:_i].rstrip(), formatter_class=_Fmt, epilog='Details\n\n' + _reflow(_doc[_i:].replace('Options\n', '', 1)))
-ap.add_argument('svg')
-ap.add_argument('-t', '--layer-thickness', type=float, default=0.20)
-ap.add_argument('-w', '--width', type=float, default=200.0)
-ap.add_argument('-s', '--simplify', type=float, default=0.3)
-ap.add_argument('-o', '--output', default='terrain.stl')
-ap.add_argument('--fit-stl'); ap.add_argument('--face', default='AUTO')
-ap.add_argument('--face-at', type=float, nargs=3); ap.add_argument('--pick', action='store_true'); ap.add_argument('--pieces', choices=['connected','plane'], default='connected')
-ap.add_argument('--list-faces', action='store_true'); ap.add_argument('--rotate', type=float, default=0)
-ap.add_argument('--fit', choices=['cover','contain','inside'], default=None); ap.add_argument('--margin', type=float, default=3.0); ap.add_argument('--zoom', type=float, default=1.0)
-ap.add_argument('--shift', type=float, nargs=2, default=[0, 0]); ap.add_argument('--embed', type=float, default=0)
-ap.add_argument('--reach', type=float, default=0.6, help=argparse.SUPPRESS); ap.add_argument('--preview'); ap.add_argument('--attach', action='store_true'); ap.add_argument('--no-cut-part', action='store_true'); ap.add_argument('--no-hole-chamfer', action='store_true'); ap.add_argument('--min-feature', type=float, default=0); ap.add_argument('--chamfer', type=float, default=None)
-ap.add_argument('--skip-first', type=int, default=0); ap.add_argument('--layers', type=int, default=0)
-ap.add_argument('--engrave', action='store_true'); ap.add_argument('--window', type=float, nargs=4, metavar=('X','Y','Z','R'), help=argparse.SUPPRESS); ap.add_argument('--groove-depth', type=float, default=0.5); ap.add_argument('--groove-angle', type=float, default=90)
-ap.add_argument('--major-every', type=int, default=0); ap.add_argument('--major-start', type=int, default=1); ap.add_argument('--major-width', default='200%'); ap.add_argument('--cutter-only', action='store_true'); ap.add_argument('--path-tolerance', type=float, default=0.05); ap.add_argument('--path-smoothing', type=float, default=None); ap.add_argument('--engrave-as', choices=['auto','lines','fill'], default='auto'); ap.add_argument('--line-width', type=float, default=None)
-_HELP = {
- 'svg': 'the SVG: a contour map (one <path> per elevation), or any drawing of filled shapes and/or stroked lines',
- 'layer_thickness': 'mm per elevation layer', 'width': 'model width in mm; depth keeps the map\'s aspect',
- 'simplify': 'drop SVG points within this many pixels of a straight line', 'output': 'output STL file',
- 'fit_stl': 'cut the terrain to fit a flat face of this STL (see Details)', 'face': 'which face: AUTO (the largest flat face), or the largest one pointing +X, -X, +Y, -Y, +Z or -Z (write a minus as --face=-Y)',
- 'face_at': 'pick the face containing this point, in the STL\'s coordinates', 'pick': 'choose the face by clicking it in a browser window',
- 'pieces': 'for a face split in pieces: only the picked piece, or every coplanar piece', 'list_faces': 'list the model\'s 15 largest flat faces, with a point on each for --face-at, and exit (svg_to_stl.py MODEL.stl --list-faces)',
- 'rotate': 'turn the map on the face, degrees counter-clockwise seen from outside',
- 'fit': 'cover fills the face (crops the map); contain fits the whole map in the face\'s bounding box; inside scales the drawing as large as it can go with every cut at least --margin from the face\'s outer edge (default: cover for contour maps, inside for other SVGs)',
- 'zoom': 'scale the SVG by this factor after fitting (2 = twice as big, 0.5 = half), about the same centre; with --shift and --rotate this picks which part of a map is used',
- 'margin': 'with --fit inside: the clear border between the drawing (the outer edge of its cuts) and the face\'s outer edge, mm',
- 'shift': 'move the SVG on the face, mm (right, up); with --fit inside this pins the drawing\'s centre that far from the middle of the face', 'embed': 'sink the sheet this far into the face, mm', 'preview': 'also write a PNG preview of the layers',
- 'attach': 'output the model with the terrain fused onto the face', 'no_cut_part': 'do not trim the sheet to the model\'s walls',
- 'no_hole_chamfer': 'keep hole walls vertical', 'min_feature': 'remove anything narrower than this many mm (try your nozzle width, e.g. 0.4); 0 = off',
- 'chamfer': 'one fixed edge ramp of this width in mm; 0 = no edge shaping. If omitted with --fit-stl, edges follow the model\'s walls automatically',
- 'skip_first': 'skip the lowest N paths (1 drops the full-rectangle base layer)', 'layers': 'use only N evenly spaced layers, from the lowest to the highest (1 = just the lowest; 0 = all)',
- 'engrave': 'cut the SVG into the face (V-grooves along lines, tapered pockets for filled shapes) instead of adding layers', 'groove_depth': 'depth of the grooves and pockets, mm',
- 'groove_angle': 'included angle of the V, degrees (width = 2 x depth x tan(angle/2))', 'major_every': 'make every Nth layer in use a wider groove (see --major-width); 0 = off', 'major_start': 'original layer number the major grooves start on (the first layer in use at or after it)',
- 'major_width': 'surface width of the major grooves: mm (e.g. 1.5) or a percentage of a normal groove\'s surface width (e.g. 200%%); same depth, the extra width is a flat bottom', 'cutter_only': 'output just the groove-cutting body, not the model',
- 'path_smoothing': 'smooth the paths over about this many mm so they curve instead of following the SVG\'s pixel steps; 0 = off (default: 0.6 for contour maps, 0 for other SVGs)',
- 'engrave_as': 'auto: contour maps are cut as lines; in other SVGs filled shapes become pockets and stroke-only paths become line grooves. lines or fill forces one for the whole SVG',
- 'line_width': 'width of the flat bottom of line grooves, mm (0 = sharp V); default: each path\'s SVG stroke-width, or 0 if it has none',
- 'path_tolerance': 'after smoothing, the most a path may stray from its curve, mm; larger = fewer segments = faster',
-}
-for _ac in ap._actions:
-    if _ac.dest in _HELP and _ac.help is not argparse.SUPPRESS: _ac.help = _HELP[_ac.dest]
+import os, sys, shutil, textwrap
+
+# ---- command-line options -------------------------------------------------------------------------------------
+# Each option is listed once: (flags, argparse settings, one-line summary for -h, full description for --help).
+# The full text is plain paragraphs; a line indented by 4 spaces is printed as typed (for commands).
+_PROG = os.path.basename(sys.argv[0]) if sys.argv and sys.argv[0] else 'svg_to_stl.py'
+_SUMMARY = ('Turn an SVG into a 3D-printable STL: stacked terrain layers from a contour map, those layers fused onto a '
+            'flat face of another model, or any SVG engraved into that face as grooves and pockets.')
+_OPTIONS = [
+ ('Input and output', [
+  (('svg',), dict(metavar='SVG'),
+   'the SVG: a contour map, or any drawing of filled shapes and stroked lines',
+   'A contour map is an SVG with one filled <path id="elev-N"> per elevation, each covering the area at or above that '
+   'height, as exported by contours.axismaps.com. It becomes terrain layers, or contour grooves with --engrave.\n'
+   'Any other SVG is read as a drawing: paths, shapes, curves, transforms, fill rules and stroke widths. Embedded '
+   'images are ignored, so an Inkscape "Trace Bitmap" result works as is, and white fills cover what is under them, '
+   'as on screen. Drawings are meant for --engrave; without it they become a single raised layer.'),
+  (('-o', '--output'), dict(metavar='FILE', default='terrain.stl'),
+   'output STL file (default: terrain.stl)',
+   'The STL to write (default: terrain.stl). With --fit-stl it is in the model\'s own coordinates, so the two load '
+   'aligned in a slicer.'),
+  (('-w', '--width'), dict(metavar='MM', type=float, default=200.0),
+   'model width without --fit-stl (default: 200)',
+   'Width of the result when it is not fitted to a model; the depth keeps the SVG\'s proportions (default: 200 mm). '
+   'With --fit-stl, --fit sets the size instead.'),
+  (('-s', '--simplify'), dict(metavar='PX', type=float, default=0.3),
+   'contour maps: drop points this close to a straight line, in SVG pixels (default: 0.3)',
+   'For contour maps: drop points within this many SVG pixels of a straight line before building layers. Larger '
+   'values give smaller files (default: 0.3).'),
+  (('--preview',), dict(metavar='FILE.png'),
+   'also write a PNG picture of the layers',
+   'Also write a PNG picture of the layers, seen from outside the face.'),
+ ]),
+ ('Choosing a face of a model', [
+  (('--fit-stl',), dict(metavar='MODEL.stl'),
+   'fit the result to a flat face of this model',
+   'Put the SVG on a flat face of this model. The face can point in any direction, and its outline, holes and '
+   'cut-outs are kept. The model must be a closed, watertight solid.\n'
+   'The SVG\'s "up" is the model\'s +Z projected onto the face (+Y for faces that point up or down), and seen from '
+   'outside the face its right is to the right.'),
+  (('--pick',), dict(action='store_true'),
+   'choose the face and placement by clicking, in a browser',
+   'Open the model in your web browser. Hover to highlight a face, click to select it, and the SVG is drawn on it '
+   'exactly as it will be cut. Adjust the fit, border, zoom, rotation and shift; the drawing follows. Press '
+   '"Use selected face" and the script carries on, printing the equivalent options so you can run again without '
+   'the browser. The page talks only to this script, on 127.0.0.1.'),
+  (('--face',), dict(metavar='AXIS', default='AUTO'),
+   'AUTO, +X, -X, +Y, -Y, +Z or -Z (default: AUTO)',
+   'Pick a face by direction: the largest flat face pointing along that axis, or with AUTO the largest flat face of '
+   'all (default: AUTO). Write a minus sign with an equals sign: --face=-Y.'),
+  (('--face-at',), dict(metavar=('X', 'Y', 'Z'), type=float, nargs=3),
+   'the face at (or nearest to) this point',
+   'Pick the face that contains, or is nearest to, this point in the model\'s coordinates. --list-faces and --pick '
+   'both print one for each face.'),
+  (('--pieces',), dict(choices=['connected', 'plane'], default='connected'),
+   'a face split into pieces: the picked piece, or all on its plane (default: connected)',
+   'When a face is split into separate pieces on one plane: use only the picked piece (connected, the default) or '
+   'every piece on that plane (plane).'),
+  (('--list-faces',), dict(action='store_true'),
+   'list the model\'s largest flat faces and exit',
+   'Print the model\'s 15 largest flat faces and exit: area, the direction each one points (its normal), a point on '
+   'it for --face-at, its holes, and which --face value picks it. Only the model is needed:\n'
+   '    ' + _PROG + ' MODEL.stl --list-faces'),
+ ]),
+ ('Placing the SVG on the face', [
+  (('--fit',), dict(choices=['cover', 'contain', 'inside'], default=None),
+   'how it is sized (default: cover for contour maps, inside otherwise)',
+   'How the SVG is sized on the face. cover fills the face and crops what overhangs (the default for contour maps). '
+   'contain fits the whole canvas inside the face\'s bounding box. inside makes the drawing itself, not its blank '
+   'canvas, as large as it can be while every cut stays --margin inside the face\'s outer edge, centred in the room '
+   'left (the default for drawings). Holes in the face are not avoided.'),
+  (('--margin',), dict(metavar='MM', type=float, default=3.0),
+   'with --fit inside: clear border to the face\'s edge (default: 3)',
+   'With --fit inside: the clear border between the outer edge of the cuts and the outer edge of the face '
+   '(default: 3 mm). The cuts\' sloped walls are included.'),
+  (('--zoom',), dict(metavar='F', type=float, default=1.0),
+   'scale by F after fitting, e.g. 2 = twice as big (default: 1)',
+   'Scale the SVG by F after fitting, about the same centre: 2 is twice as big, 0.5 half (default: 1). With '
+   '--rotate and --shift this chooses which part of a map lands on the face. With --fit inside, a zoom over 1 lets '
+   'cuts come closer to the edge than --margin.'),
+  (('--rotate',), dict(metavar='DEG', type=float, default=0),
+   'turn counter-clockwise, seen from outside the face (default: 0)',
+   'Turn the SVG on the face, counter-clockwise as seen from outside (default: 0).'),
+  (('--shift',), dict(metavar=('DX', 'DY'), type=float, nargs=2, default=[0, 0]),
+   'move right and up on the face, mm (default: 0 0)',
+   'Move the SVG on the face, in mm to the right and up (default: 0 0). With --fit inside this pins the drawing\'s '
+   'centre that far from the middle of the face, and the size still keeps the margin.'),
+ ]),
+ ('Terrain layers (without --engrave)', [
+  (('-t', '--layer-thickness'), dict(metavar='MM', type=float, default=0.20),
+   'thickness of each elevation layer (default: 0.2)',
+   'Thickness of each elevation layer (default: 0.2 mm). The total is the number of layers times this.'),
+  (('--layers',), dict(metavar='N', type=int, default=0),
+   'use N evenly spaced elevations (default: 0 = all)',
+   'Use only N elevations, evenly spaced from the lowest to the highest; with 17, N=5 keeps 1, 5, 9, 13 and 17. '
+   'Each keeps the -t thickness. 0 uses all (the default). Messages always give the SVG\'s original layer numbers.'),
+  (('--skip-first',), dict(metavar='N', type=int, default=0),
+   'skip the lowest N elevations (default: 0)',
+   'Skip the lowest N elevations (default: 0). 1 drops the full-rectangle base layer that contour exports start with.'),
+  (('--attach',), dict(action='store_true'),
+   'output the model with the terrain fused on, not the terrain alone',
+   'Write the model with the terrain fused onto the face, as one watertight solid, instead of the terrain alone. '
+   'To cover several faces, feed each result into the next run:\n'
+   '    ' + _PROG + ' map.svg --fit-stl part.stl --face=+Y --attach -o step1.stl\n'
+   '    ' + _PROG + ' map.svg --fit-stl step1.stl --face=-Y --attach -o step2.stl'),
+  (('--chamfer',), dict(metavar='MM', type=float, default=None),
+   'one fixed edge ramp width; 0 = none (default: follow the model\'s walls)',
+   'How the terrain\'s edges are shaped. By default, with --fit-stl, each edge continues the angle of the model\'s '
+   'wall next to it: a chamfered hole makes the terrain\'s hole widen upward, an outer chamfer makes the outer edge '
+   'narrow upward, the sloped walls of a recessed face make the terrain grow outward to meet them, and a vertical '
+   'wall stays vertical.\n'
+   '--chamfer MM instead uses one ramp of that width on every edge (layer 1 is the full outline; about 7 mm or more '
+   'keeps each step at least a nozzle wide). --chamfer 0 turns edge shaping off.'),
+  (('--no-hole-chamfer',), dict(action='store_true'),
+   'with --chamfer: keep the holes\' walls vertical',
+   'With --chamfer: keep the walls of holes vertical instead of applying the same ramp to them.'),
+  (('--no-cut-part',), dict(action='store_true'),
+   'don\'t trim the terrain against the model\'s sloped walls',
+   'Where the terrain meets a sloped wall it is first built slightly too wide and then trimmed by the model itself, '
+   'so it follows the wall exactly, with no gap or overlap. This turns that off (it is also off with --embed).'),
+  (('--embed',), dict(metavar='MM', type=float, default=0),
+   'sink the terrain this far into the face (default: 0)',
+   'Sink the terrain this far into the face so the parts overlap (default: 0).'),
+  (('--min-feature',), dict(metavar='MM', type=float, default=0),
+   'remove details narrower than this, e.g. your nozzle width (default: 0 = off)',
+   'Remove specks, slivers and contour steps narrower than this, and fill gaps narrower than it, so nothing is '
+   'thinner than the nozzle can print. Try your nozzle width, e.g. 0.4 (default: 0, off).'),
+ ]),
+ ('Engraving', [
+  (('--engrave',), dict(action='store_true'),
+   'cut the SVG into the face instead of adding layers',
+   'Cut the SVG into the face, the way a V-bit router would, instead of adding layers. Lines get a V-groove, or a '
+   'flat-bottomed groove when they have a width. Filled shapes get a pocket whose floor is the shape itself at full '
+   'depth, with walls leaning outward, so the opening is depth x tan(angle/2) bigger all round (0.5 mm at the '
+   'defaults).\n'
+   'All the cuts are merged into one cutting body and subtracted from the model. Where a cut reaches an edge whose '
+   'wall falls away, such as a chamfer, it runs straight on through so no sliver is left; along the walls of a '
+   'recessed face it stops at the edge. Without --fit-stl, or with --cutter-only, the output is the cutting body.'),
+  (('--engrave-as',), dict(choices=['auto', 'lines', 'fill'], default='auto'),
+   'lines, fill, or auto: decide per path (default: auto)',
+   'auto (the default): contour maps are cut as lines; in a drawing, filled shapes become pockets and stroke-only '
+   'paths become grooves. lines: every path is a groove, stroked paths along their centre and filled shapes along '
+   'their outline. fill: everything is a pocket, a stroke counting as the band it paints.'),
+  (('--groove-depth',), dict(metavar='MM', type=float, default=0.5),
+   'depth of every cut (default: 0.5)',
+   'Depth of the grooves and pockets (default: 0.5 mm).'),
+  (('--groove-angle',), dict(metavar='DEG', type=float, default=90),
+   'included angle of the V; walls lean at half of it (default: 90)',
+   'Included angle of the V (default: 90). The walls lean at half of it, so a sharp V is 2 x depth x tan(angle/2) '
+   'wide at the surface: 1 mm at the defaults.'),
+  (('--line-width',), dict(metavar='MM', type=float, default=None),
+   'flat-bottom width of line grooves (default: each path\'s stroke-width)',
+   'Width of the flat bottom of line grooves; 0 is a sharp V. By default each path uses its SVG stroke-width, scaled '
+   'with the drawing, or 0 if it has none. This sets one width for every line, contour maps included.'),
+  (('--major-every',), dict(metavar='N', type=int, default=0),
+   'contour maps: make every Nth contour wider (default: 0 = off)',
+   'For contour maps: make every Nth elevation in use a wider "major" groove, counting from --major-start '
+   '(default: 0, off). The log lists which original layers they are.'),
+  (('--major-start',), dict(metavar='L', type=int, default=1),
+   'original layer number the major contours start on (default: 1)',
+   'Original SVG layer number the major grooves start on; if that layer is not in use, the next one that is '
+   '(default: 1, the first in use).'),
+  (('--major-width',), dict(metavar='W', default='200%'),
+   'surface width of major grooves, mm or % of a normal one (default: 200%)',
+   'Width of the major grooves at the surface, in mm (1.5) or as a percentage of a normal groove\'s width (200%, '
+   'the default). They keep the same depth and sloped sides, so the extra width becomes a flat bottom: at 0.5 mm deep '
+   'and 90 degrees a normal V is 1 mm wide, and 1.5 gives a 0.5 mm flat bottom.'),
+  (('--cutter-only',), dict(action='store_true'),
+   'output only the cutting body, not the engraved model',
+   'Write only the cutting body, a single closed solid, instead of subtracting it from the model. It sits on the '
+   'face with --fit-stl, and in the SVG\'s own layout without it.'),
+  (('--path-smoothing',), dict(metavar='MM', type=float, default=None),
+   'smooth lines over about this distance (default: 0.6 for contour maps, 0 otherwise)',
+   'Smooth each line over about this distance before cutting; 0 is off. Contour maps follow the pixel grid, so this '
+   'fits a smooth curve through them (default 0.6 mm); other SVGs keep their own curves (default 0).'),
+  (('--path-tolerance',), dict(metavar='MM', type=float, default=0.05),
+   'how far a cut path may stray from the curve (default: 0.05)',
+   'After smoothing, how far the cut path may stray from the curve (default: 0.05 mm). Larger is faster, with '
+   'fewer, longer segments.'),
+ ]),
+]
+_EXAMPLES = [
+ ('Terrain layers, 0.2 mm each, 150 mm wide', f'{_PROG} map.svg -t 0.2 -w 150 -o terrain.stl'),
+ ('Contour grooves cut into a model\'s +Z face, every 5th one wider', f'{_PROG} map.svg --engrave --major-every 5 --fit-stl part.stl --face=+Z -o engraved.stl'),
+ ('A drawing engraved into a face chosen in the browser, 8 mm from the edge', f'{_PROG} drawing.svg --engrave --margin 8 --fit-stl part.stl --pick -o engraved.stl'),
+ ('Eight elevations fused onto a face', f'{_PROG} map.svg -t 0.15 --layers 8 --fit-stl part.stl --face=+Z --attach -o fused.stl'),
+ ('Which faces does a model have?', f'{_PROG} part.stl --list-faces'),
+]
+_NOTES = ('Every run checks the result before writing: it welds vertices, removes slivers, closes any open edges, and '
+          'reports open edges, non-manifold edges, watertightness and face orientation. If the result is not clean it '
+          'retries with slightly different path settings.')
+
+
+class _Fmt(argparse.HelpFormatter):
+    """Uses the whole terminal width, keeps paragraph breaks and 4-space-indented command lines, and with --help
+    leaves a blank line after each option."""
+    def __init__(self, prog, long=False):
+        self._long = long
+        super().__init__(prog, width=max(60, shutil.get_terminal_size((100, 24)).columns - 1), max_help_position=34)
+    def _split_lines(self, text, width):
+        out = []
+        for para in text.split('\n'):
+            if para.startswith('    '): out.append('  ' + para.strip())          # commands: indented, never wrapped
+            else: out += textwrap.wrap(para, width, break_long_words=False, break_on_hyphens=False) or ['']
+        return out
+    def _fill_text(self, text, width, indent):
+        out = []
+        for para in text.split('\n'):
+            if para.startswith('    '): out.append(indent + para)                     # commands: as typed
+            elif not para.strip(): out.append('')
+            else:
+                ind = indent + ' ' * (len(para) - len(para.lstrip()))                     # keep a paragraph's own indent
+                out.append(textwrap.fill(para.strip(), width, initial_indent=ind, subsequent_indent=ind, break_long_words=False, break_on_hyphens=False))
+        return '\n'.join(out)
+    def _format_action(self, action):
+        s = super()._format_action(action)
+        return s + '\n' if self._long and action.help is not argparse.SUPPRESS else s
+
+
+class _HelpAction(argparse.Action):
+    def __init__(self, option_strings, dest, long=False, **kw):
+        super().__init__(option_strings, dest=argparse.SUPPRESS, default=argparse.SUPPRESS, nargs=0, **kw)
+        self.long = long
+    def __call__(self, parser, namespace, values, option_string=None):
+        _make_parser(self.long).print_help(); parser.exit()
+
+
+def _make_parser(long=False):
+    if long:
+        ex = '\n\n'.join(f'  {t}' + ('' if t.endswith('?') else ':') + f'\n      {c}' for t, c in _EXAMPLES)
+        epilog = f'Examples:\n{ex}\n\nChecks:\n  {_NOTES}'
+    else:
+        epilog = 'Use --help for the full description of each option, with examples.'
+    p = argparse.ArgumentParser(prog=_PROG, description=_SUMMARY, epilog=epilog, add_help=False,
+                                usage=f'{_PROG} SVG [options]\n       {_PROG} MODEL.stl --list-faces',
+                                formatter_class=lambda prog: _Fmt(prog, long))
+    for title, opts in _OPTIONS:
+        g = p.add_argument_group(title)
+        for flags, kw, short, full in opts:
+            g.add_argument(*flags, help=(full if long else short).replace('%', '%%'), **kw)
+    g = p.add_argument_group('Help')
+    g.add_argument('-h', action=_HelpAction, help='show a short summary of the options')
+    g.add_argument('--help', action=_HelpAction, long=True, help='show every option in full, with examples')
+    p.add_argument('--reach', type=float, default=0.6, help=argparse.SUPPRESS)          # internal: retried runs
+    p.add_argument('--window', type=float, nargs=4, metavar=('X', 'Y', 'Z', 'R'), help=argparse.SUPPRESS)   # debugging
+    return p
+
+
+ap = _make_parser()
 a = ap.parse_args()
 AUTO_EDGE = a.chamfer is None and bool(a.fit_stl)
 if a.chamfer is None: a.chamfer = 0

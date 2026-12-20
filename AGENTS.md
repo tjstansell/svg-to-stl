@@ -24,8 +24,8 @@ For quick checks on a big face, the hidden option `--window X Y Z R` cuts only a
 
 The file runs top to bottom as a script; there is no `main()`. In order:
 
-1. **Docstring:** the long `--help` text. Keep it in step with the option definitions.
-2. **Options:** `argparse` plus the `_HELP` dict of one-line help strings. Defaults are shown automatically. `_Fmt` reflows the help to the terminal width.
+1. **Docstring:** a short summary for people reading the code. The help text does not come from it.
+2. **Options:** `_OPTIONS` lists every option once, in topic groups. Each entry has its flags, its `argparse` settings, a one-line summary (shown by `-h`) and a full description (shown by `--help`). Write the default into both texts yourself, because some defaults depend on the input. In the full description, `\n` starts a new paragraph, and a line starting with four spaces is a command, printed as typed. `_EXAMPLES` and `_NOTES` close `--help`. `_Fmt` wraps everything to the terminal width.
 3. **SVG reading.**
    - Contour maps, detected by every `<path>` id starting with `elev`, are parsed with fast regexes. They are absolute `x,y` pixel-grid polylines.
    - Every other SVG goes through `read_art()` (`svgelements`), and `art_split()` sorts it into an area to pocket and lines to groove.
