@@ -7,6 +7,7 @@ This repository is one command-line tool, `svg_to_stl.py`. It turns an SVG (a co
 ```sh
 make setup     # .venv with requirements.txt installed
 make check     # compiles the script, builds the 4 examples into out/, fails unless all 4 are watertight
+pipx install --force .   # optional: check the installed `svg-to-stl` command too
 ```
 
 Run `make check` after every change to geometry or mesh code. Every run of the script prints a final line like this, and it is the acceptance test:
@@ -55,7 +56,8 @@ The file runs top to bottom as a script; there is no `main()`. In order:
 - **Layer numbers are the SVG's own.** Messages and `--major-every` / `--major-start` use original SVG layer numbers, even with `--layers` or `--skip-first`.
 - **`--fit inside` must stay exact.** It searches size and position against the drawing's convex hull, then grows to the exact limit. The margin is measured from the outer edge of the cut, including the extra width the sloped walls add at the surface.
 - **No model-specific behaviour.** `AUTO` picks the largest flat face, full stop. Don't add rules that only suit one model.
-- **Dependencies.** New ones go in `requirements.txt`, in the install hint at the top of the docstring, and in the import check near the top.
+- **Dependencies.** New ones go in `requirements.txt` (used by `make setup`), in `pyproject.toml` (used by `pipx install` and `uv tool install`), in the install hint at the top of the docstring, and in the import check near the top.
+- **The installed command.** `pyproject.toml` installs `svg_to_stl.py` as a module. It also installs `svg_to_stl_cli.py`, whose `main()` runs the script with `runpy` exactly as `python svg_to_stl.py` would. Keep the script runnable both ways: don't rely on its folder holding other files, and leave `sys.argv` alone (`--help` takes the command's name from it). The automatic retries re-run the script with `sys.executable` and its own `__file__`, which works in both cases.
 
 ## Examples and docs
 

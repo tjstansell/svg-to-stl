@@ -15,9 +15,23 @@ It's one Python script, `svg_to_stl.py`. A built-in browser page shows the SVG o
 | ![Terrain layers fused onto a plaque](docs/hills-on-plaque.png) | ![A stand-alone stack of terrain layers](docs/hills-terrain.png) |
 | **Terrain fused onto a model.** The layers follow the face's outline, holes and edge chamfers. | **Stand-alone terrain.** One layer per elevation, in one solid. |
 
-## Setup
+## Install as a command
 
-You need Python 3.10 or newer and `make`.
+You need Python 3.10 or newer. [pipx](https://pipx.pypa.io/) or [uv](https://docs.astral.sh/uv/) installs `svg-to-stl` as a command in its own private environment, so its dependencies never touch your other Python projects:
+
+```sh
+pipx install git+https://github.com/tjstansell/svg-to-stl
+# or
+uv tool install git+https://github.com/tjstansell/svg-to-stl
+
+svg-to-stl --help
+```
+
+`pipx upgrade svg-to-stl` updates it and `pipx uninstall svg-to-stl` removes it; `uv tool upgrade` and `uv tool uninstall` do the same for uv. The examples below use `python svg_to_stl.py`; with the installed command, type `svg-to-stl` in its place.
+
+## Working from a clone
+
+To run the examples or change the code, clone the repo. This needs `make` as well.
 
 ```sh
 git clone https://github.com/tjstansell/svg-to-stl.git
@@ -33,7 +47,7 @@ Then run the script with the environment's Python:
 # or: source .venv/bin/activate && python svg_to_stl.py --help
 ```
 
-You can skip `make` and use any virtualenv tool you like. With `uv`, for example:
+You can also install your clone as the command with `pipx install .`, or skip `make` and use any virtualenv tool you like. With `uv`, for example:
 
 ```sh
 uv venv && uv pip install -r requirements.txt
