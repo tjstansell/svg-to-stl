@@ -1,0 +1,16 @@
+# Python environment and caches
+.venv/
+__pycache__/
+*.pyc
+
+# Generated output (the example inputs under examples/ are kept)
+out/
+*.stl
+!examples/*.stl
+*.png
+!docs/*.png
+
+# Editors and OS
+.DS_Store
+.idea/
+.vscode/
